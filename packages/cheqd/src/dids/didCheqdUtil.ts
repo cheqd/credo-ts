@@ -185,11 +185,24 @@ export class EnglishMnemonic extends _EnglishMnemonic {
   public static readonly _mnemonicMatcher = /^[a-z]+( [a-z]+)*$/
 }
 
+const hexKeyMatcher = /^(0x)?[0-9a-fA-F]{64}$/
+
+/**
+ * Builds the payer wallet from a mnemonic or a 32-byte hex private key (optionally `0x` prefixed).
+ * There is no fallback: an empty or unusable secret throws, it never produces a random wallet.
+ */
 export function getCosmosPayerWallet(cosmosPayerSeed?: string) {
-  if (!cosmosPayerSeed || cosmosPayerSeed === '') {
-    return DirectSecp256k1HdWallet.generate()
+  const secret = cosmosPayerSeed?.trim()
+  if (!secret) {
+    throw new CredoError('No cosmos payer secret provided')
   }
-  return EnglishMnemonic._mnemonicMatcher.test(cosmosPayerSeed)
-    ? DirectSecp256k1HdWallet.fromMnemonic(cosmosPayerSeed, { prefix: 'cheqd' })
-    : DirectSecp256k1Wallet.fromKey(TypedArrayEncoder.fromUtf8String(cosmosPayerSeed.replace(/^0x/, '')), 'cheqd')
+  // Test the hex form first: a 64-character string of letters a to f would also satisfy the mnemonic matcher
+  if (hexKeyMatcher.test(secret)) {
+    // The key is the 32 decoded bytes, not the UTF-8 bytes of the hex text
+    return DirectSecp256k1Wallet.fromKey(TypedArrayEncoder.fromHex(secret.replace(/^0x/, '')), 'cheqd')
+  }
+  if (EnglishMnemonic._mnemonicMatcher.test(secret)) {
+    return DirectSecp256k1HdWallet.fromMnemonic(secret, { prefix: 'cheqd' })
+  }
+  throw new CredoError('The cosmos payer secret is neither a mnemonic nor a 64-character hex private key')
 }

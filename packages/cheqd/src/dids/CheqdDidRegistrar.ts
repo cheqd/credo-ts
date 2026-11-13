@@ -38,7 +38,7 @@ import {
 } from '@credo-ts/core'
 
 import { parseCheqdDid } from '../anoncreds/utils/identifiers'
-import { CheqdLedgerService } from '../ledger'
+import { assertTxSucceeded, CheqdLedgerService, registrarFailureReason } from '../ledger'
 
 import {
   createMsgCreateDidDocPayloadToSign,
@@ -270,10 +270,8 @@ export class CheqdDidRegistrar implements DidRegistrar {
 
       const signInputs = await this.signPayload(agentContext, payloadToSign, authentication, keys)
 
-      const response = await cheqdLedgerService.create(didDocumentJson, signInputs, versionId)
-      if (response.code !== 0) {
-        throw new Error(`${response.rawLog}`)
-      }
+      const response = await cheqdLedgerService.create(agentContext, didDocumentJson, signInputs, versionId)
+      assertTxSucceeded(response)
 
       // Save the did so we know we created it and can issue with it
       const didRecord = new DidRecord({
@@ -301,7 +299,7 @@ export class CheqdDidRegistrar implements DidRegistrar {
         didRegistrationMetadata: {},
         didState: {
           state: 'failed',
-          reason: `unknownError: ${error.message}`,
+          reason: registrarFailureReason(error),
         },
       }
     }
@@ -505,10 +503,13 @@ export class CheqdDidRegistrar implements DidRegistrar {
         previousKeys
       )
 
-      const response = await cheqdLedgerService.update(didDocument.toJSON() as DIDDocument, signInputs, versionId)
-      if (response.code !== 0) {
-        throw new Error(`${response.rawLog}`)
-      }
+      const response = await cheqdLedgerService.update(
+        agentContext,
+        didDocument.toJSON() as DIDDocument,
+        signInputs,
+        versionId
+      )
+      assertTxSucceeded(response)
       // Collect all contexts, override existing context if provided
       const contextSet = this.collectAllContexts(options.didDocument || didDocument)
       // Add Cheqd default context to the did document
@@ -534,7 +535,7 @@ export class CheqdDidRegistrar implements DidRegistrar {
         didRegistrationMetadata: {},
         didState: {
           state: 'failed',
-          reason: `unknownError: ${error.message}`,
+          reason: registrarFailureReason(error),
         },
       }
     }
@@ -579,10 +580,8 @@ export class CheqdDidRegistrar implements DidRegistrar {
         }
       }
       const signInputs = await this.signPayload(agentContext, payloadToSign, authentication, didRecord.keys)
-      const response = await cheqdLedgerService.deactivate(didDocument, signInputs, versionId)
-      if (response.code !== 0) {
-        throw new Error(`${response.rawLog}`)
-      }
+      const response = await cheqdLedgerService.deactivate(agentContext, didDocument, signInputs, versionId)
+      assertTxSucceeded(response)
 
       await didRepository.update(agentContext, didRecord)
 
@@ -603,7 +602,7 @@ export class CheqdDidRegistrar implements DidRegistrar {
         didRegistrationMetadata: {},
         didState: {
           state: 'failed',
-          reason: `unknownError: ${error.message}`,
+          reason: registrarFailureReason(error),
         },
       }
     }
@@ -612,20 +611,20 @@ export class CheqdDidRegistrar implements DidRegistrar {
   public async createResource(agentContext: AgentContext, did: string, resource: CheqdCreateResourceOptions) {
     const didRepository = agentContext.dependencyManager.resolve(DidRepository)
     const cheqdLedgerService = agentContext.dependencyManager.resolve(CheqdLedgerService)
-    const { didDocument, didDocumentMetadata } = await cheqdLedgerService.resolve(did)
-    const didRecord = await didRepository.findCreatedDid(agentContext, did)
-    if (!didDocument || didDocumentMetadata.deactivated || !didRecord) {
-      return {
-        resourceMetadata: {},
-        resourceRegistrationMetadata: {},
-        resourceState: {
-          state: 'failed',
-          reason: `DID: ${did} not found`,
-        },
-      }
-    }
-
     try {
+      const { didDocument, didDocumentMetadata } = await cheqdLedgerService.resolve(did)
+      const didRecord = await didRepository.findCreatedDid(agentContext, did)
+      if (!didDocument || didDocumentMetadata.deactivated || !didRecord) {
+        return {
+          resourceMetadata: {},
+          resourceRegistrationMetadata: {},
+          resourceState: {
+            state: 'failed',
+            reason: `DID: ${did} not found`,
+          },
+        }
+      }
+
       let data: Uint8Array
       if (typeof resource.data === 'string') {
         data = decodeBase64OrBase64Url(resource.data)
@@ -655,15 +654,14 @@ export class CheqdDidRegistrar implements DidRegistrar {
         didRecord.keys
       )
       const response = await cheqdLedgerService.createResource(
+        agentContext,
         did,
         resourcePayload,
         signInputs,
         resource.fee,
         resource.feeOptions
       )
-      if (response.code !== 0) {
-        throw new Error(`${response.rawLog}`)
-      }
+      assertTxSucceeded(response)
 
       return {
         resourceMetadata: {},
@@ -675,12 +673,13 @@ export class CheqdDidRegistrar implements DidRegistrar {
         },
       }
     } catch (error) {
+      agentContext.config.logger.error('Error creating resource', error)
       return {
         resourceMetadata: {},
         resourceRegistrationMetadata: {},
         resourceState: {
           state: 'failed',
-          reason: `unknownError: ${error.message}`,
+          reason: registrarFailureReason(error),
         },
       }
     }
